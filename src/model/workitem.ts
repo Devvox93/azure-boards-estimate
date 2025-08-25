@@ -10,6 +10,7 @@ export interface IWorkItem {
 
     icon?: string;
     color?: string;
-    AcceptanceCriteria?: any,
+    AcceptanceCriteria?: any;
 
+    parent?: IWorkItem | null;
 }

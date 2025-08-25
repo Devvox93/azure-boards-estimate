@@ -30,6 +30,8 @@ export interface IWorkItemService extends IService {
         estimationFieldRefName: string,
         estimate?: number | string
     ): Promise<void>;
+
+    getParentWorkItem(workItemId: number): Promise<IWorkItem | null>;
 }
 
 export const WorkItemServiceId = "WorkItemService";
@@ -333,10 +335,22 @@ export class WorkItemService implements IWorkItemService {
             }
         }
 
-        // And, we're done. Just return in input order
-        return workItemIds
+        // Load parent work items for each work item
+        const finalWorkItems = workItemIds
             .map(workItemId => mappedWorkItemsById[workItemId])
             .filter(x => !!x);
+
+        await Promise.all(finalWorkItems.map(async (workItem) => {
+            try {
+                workItem.parent = await this.getParentWorkItem(workItem.id);
+            } catch (error) {
+                console.warn(`Failed to load parent for work item ${workItem.id}:`, error);
+                workItem.parent = undefined;
+            }
+        }));
+
+        // And, we're done. Just return in input order
+        return finalWorkItems;
     }
 
     async saveEstimate(
@@ -356,6 +370,43 @@ export class WorkItemService implements IWorkItemService {
             ],
             workItemId
         );
+    }
+
+    async getParentWorkItem(workItemId: number): Promise<IWorkItem | null> {
+        try {
+            const client = getClient(WorkItemTrackingRestClient);
+            
+            // Get work item with relations to find parent
+            const workItem = await client.getWorkItem(workItemId, undefined, undefined, 2 /* WorkItemExpand.Relations */);
+            
+            if (!workItem.relations) {
+                return null;
+            }
+
+            // Find parent relation
+            const parentRelation = workItem.relations.find((relation: any) => 
+                relation.rel === "System.LinkTypes.Hierarchy-Reverse"
+            );
+
+            if (!parentRelation || !parentRelation.url) {
+                return null;
+            }
+
+            // Extract parent work item ID from URL
+            const parentIdMatch = parentRelation.url.match(/\/(\d+)$/);
+            if (!parentIdMatch) {
+                return null;
+            }
+
+            const parentId = parseInt(parentIdMatch[1], 10);
+            
+            // Get parent work item details
+            const parentWorkItems = await this.getWorkItems([parentId]);
+            return parentWorkItems.length > 0 ? parentWorkItems[0] : null;
+        } catch (error) {
+            console.warn("Failed to get parent work item:", error);
+            return null;
+        }
     }
 
     private _getDescription(pages: Page[]): string {
